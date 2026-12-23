@@ -7,16 +7,21 @@ const { parsePnpmLock } = require('./pnpmLock');
 
 const PARSERS = { 'package-lock.json': parsePackageLock, 'pnpm-lock.yaml': parsePnpmLock };
 
-const isRoot = (p) => !p.includes('/');
+// Signs of a JavaScript project whose lockfile we cannot read.
+const JS_MARKERS = new Set(['package.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'npm-shrinkwrap.json']);
 
-/** Root lockfiles first, then at most MAX_NESTED_LOCKFILES nested ones, both sorted by path. */
+const isRoot = (p) => !p.includes('/');
+const outsideNodeModules = (e) => e.type === 'blob' && !e.path.split('/').includes('node_modules');
+
+/** All supported lockfiles outside node_modules: root ones first, then nested, both sorted by path. */
 function selectLockfiles(tree) {
   const found = tree
-    .filter((e) => e.type === 'blob' && Object.hasOwn(PARSERS, path.posix.basename(e.path)))
-    .filter((e) => !e.path.split('/').includes('node_modules'))
+    .filter((e) => outsideNodeModules(e) && Object.hasOwn(PARSERS, path.posix.basename(e.path)))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return [...found.filter((e) => isRoot(e.path)), ...found.filter((e) => !isRoot(e.path)).slice(0, MAX_NESTED_LOCKFILES)];
+  return { root: found.filter((e) => isRoot(e.path)), nested: found.filter((e) => !isRoot(e.path)) };
 }
+
+const hasJsProject = (tree) => tree.some((e) => outsideNodeModules(e) && JS_MARKERS.has(path.posix.basename(e.path)));
 
 function parseLockfile(filePath, text) {
   const dir = path.posix.dirname(filePath);
@@ -28,6 +33,7 @@ function parseLockfile(filePath, text) {
  * field of the merged-PR payload. Returns null when nothing should be sent (not
  * merged into the default branch). Never throws: a failure gives
  * { scanned: false, reason }, so the server can tell it apart from "no packages".
+ * Never cuts silently: too many lockfiles or packages also give scanned: false.
  */
 async function collectStack({ github, context, log = console.log }) {
   const failed = (reason, detail) => {
@@ -43,7 +49,13 @@ async function collectStack({ github, context, log = console.log }) {
     const { data } = await github.rest.git.getTree({ owner, repo, tree_sha: sha, recursive: '1' });
     if (data.truncated) return failed('tree_truncated');
 
-    const selected = selectLockfiles(data.tree);
+    const { root, nested } = selectLockfiles(data.tree);
+    if (nested.length > MAX_NESTED_LOCKFILES) return failed('too_many_lockfiles', `${nested.length} nested`);
+    const selected = [...root, ...nested];
+    if (selected.length === 0) {
+      // "No packages" may only be claimed for a repo without any JavaScript project.
+      return hasJsProject(data.tree) ? failed('lockfile_unsupported', 'no package-lock.json or pnpm-lock.yaml') : { scanned: true, lockfiles: [], packages: [] };
+    }
     const tooLarge = selected.find((e) => e.size > MAX_LOCKFILE_BYTES);
     if (tooLarge) return failed('lockfile_too_large', tooLarge.path);
 
@@ -61,8 +73,9 @@ async function collectStack({ github, context, log = console.log }) {
       }
       lockfiles.push(clip(entry.path));
       for (const pkg of parsed) packages.push(pkg);
+      if (packages.length > MAX_PACKAGES) return failed('too_many_packages', `more than ${MAX_PACKAGES}`);
     }
-    return { scanned: true, lockfiles, packages: packages.slice(0, MAX_PACKAGES) };
+    return { scanned: true, lockfiles, packages };
   } catch (error) {
     return failed('github_error', error.message);
   }

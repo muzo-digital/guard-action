@@ -24,8 +24,31 @@ async function collect(fixture, context = mergedContext()) {
 }
 const blobCalls = () => collect.calls.filter(([n]) => n === 'git.getBlob').map(([, p]) => p.file_sha);
 
-test('no lockfile → scanned with empty lists', async () => {
-  assert.deepEqual(await collect({ tree: [{ path: 'README.md', type: 'blob', size: 10 }] }), { scanned: true, lockfiles: [], packages: [] });
+test('no JavaScript project at all → scanned with empty lists', async () => {
+  const tree = [file('README.md'), file('app/main.py'), file('requirements.txt'), { path: 'src', type: 'tree', sha: 't' }];
+  assert.deepEqual(await collect({ tree }), { scanned: true, lockfiles: [], packages: [] });
+  assert.deepEqual(blobCalls(), []);
+});
+
+test('only manifests or lockfiles inside node_modules → still no JavaScript project', async () => {
+  const tree = [file('README.md'), file('node_modules/x/package.json'), file('vendor/node_modules/y/yarn.lock')];
+  assert.deepEqual(await collect({ tree }), { scanned: true, lockfiles: [], packages: [] });
+});
+
+test('yarn.lock only → lockfile_unsupported', async () => {
+  assert.deepEqual(await collect({ tree: [file('package.json'), file('yarn.lock')] }), { scanned: false, reason: 'lockfile_unsupported' });
+  assert.deepEqual(await collect({ tree: [file('yarn.lock')] }), { scanned: false, reason: 'lockfile_unsupported' });
+});
+
+test('bun or shrinkwrap lockfile only → lockfile_unsupported', async () => {
+  for (const name of ['bun.lock', 'bun.lockb', 'npm-shrinkwrap.json', 'apps/web/yarn.lock']) {
+    assert.deepEqual(await collect({ tree: [file(name)] }), { scanned: false, reason: 'lockfile_unsupported' }, name);
+  }
+});
+
+test('package.json without a lockfile → lockfile_unsupported', async () => {
+  assert.deepEqual(await collect({ tree: [file('README.md'), file('package.json')] }), { scanned: false, reason: 'lockfile_unsupported' });
+  assert.deepEqual(await collect({ tree: [file('apps/web/package.json')] }), { scanned: false, reason: 'lockfile_unsupported' });
 });
 
 test('root package-lock is read at the merge commit', async () => {
@@ -45,15 +68,23 @@ test('root first, then nested by path; pnpm lockfiles and nested workspaces', as
   assert.deepEqual(out.packages.map((p) => [p.name, p.workspace]), [['react', '.'], ['next', 'a'], ['react', 'tools/b']]);
 });
 
-test('ignores lockfiles inside node_modules and caps nested at 5', async () => {
-  const nested = ['g', 'f', 'e', 'd', 'c', 'b', 'a'].map((d) => file(`${d}/package-lock.json`, d));
+test('ignores lockfiles inside node_modules; exactly 5 nested lockfiles are all read', async () => {
+  const nested = ['e', 'd', 'c', 'b', 'a'].map((d) => file(`${d}/package-lock.json`, d));
   const blobs = Object.fromEntries(['root', 'a', 'b', 'c', 'd', 'e'].map((s) => [s, npmLock({})]));
   const out = await collect({
     tree: [...nested, file('node_modules/x/package-lock.json'), file('0/node_modules/y/pnpm-lock.yaml'), file('package-lock.json', 'root')],
     blobs,
   });
+  assert.equal(out.scanned, true);
   assert.deepEqual(out.lockfiles, ['package-lock.json', 'a', 'b', 'c', 'd', 'e'].map((d, i) => (i === 0 ? d : `${d}/package-lock.json`)));
   assert.deepEqual(blobCalls(), ['root', 'a', 'b', 'c', 'd', 'e']);
+});
+
+test('more than 5 nested lockfiles → too_many_lockfiles, before any blob is read', async () => {
+  const nested = ['f', 'e', 'd', 'c', 'b', 'a'].map((d) => file(`${d}/pnpm-lock.yaml`, d));
+  const out = await collect({ tree: [file('package-lock.json', 'root'), ...nested], blobs: {} });
+  assert.deepEqual(out, { scanned: false, reason: 'too_many_lockfiles' });
+  assert.deepEqual(blobCalls(), []);
 });
 
 test('too large → scanned:false', async () => {
@@ -73,15 +104,40 @@ test('package-lock v1 → lockfile_unsupported', async () => {
   assert.deepEqual(out, { scanned: false, reason: 'lockfile_unsupported' });
 });
 
-test('500 package cap and 200 char clip', async () => {
-  const deps = { ['a'.repeat(300)]: '1.0.0' };
-  for (let i = 0; i < 600; i++) deps[`dep-${String(i).padStart(3, '0')}`] = '1.0.0';
-  const dir = 'd'.repeat(300);
-  const out = await collect({ tree: [file(`${dir}/package-lock.json`, 's1')], blobs: { s1: npmLock(deps) } });
+const manyDeps = (n, prefix = 'dep') => {
+  const deps = {};
+  for (let i = 0; i < n; i++) deps[`${prefix}-${String(i).padStart(3, '0')}`] = '1.0.0';
+  return deps;
+};
+
+test('exactly 500 packages across lockfiles → all sent', async () => {
+  const out = await collect({
+    tree: [file('package-lock.json', 's1'), file('a/package-lock.json', 's2')],
+    blobs: { s1: npmLock(manyDeps(300, 'root')), s2: npmLock(manyDeps(200, 'nested')) },
+  });
+  assert.equal(out.scanned, true);
   assert.equal(out.packages.length, 500);
+  assert.equal(out.packages[499].name, 'nested-199');
+});
+
+test('more than 500 packages in total → too_many_packages, nothing cut silently', async () => {
+  assert.deepEqual(await collect({ tree: [file('package-lock.json', 's1')], blobs: { s1: npmLock(manyDeps(501)) } }), {
+    scanned: false,
+    reason: 'too_many_packages',
+  });
+  const out = await collect({
+    tree: [file('package-lock.json', 's1'), file('a/package-lock.json', 's2')],
+    blobs: { s1: npmLock(manyDeps(300, 'root')), s2: npmLock(manyDeps(201, 'nested')) },
+  });
+  assert.deepEqual(out, { scanned: false, reason: 'too_many_packages' });
+});
+
+test('200 char clip on names, workspaces and lockfile paths', async () => {
+  const dir = 'd'.repeat(300);
+  const out = await collect({ tree: [file(`${dir}/package-lock.json`, 's1')], blobs: { s1: npmLock({ ['a'.repeat(300)]: '1.0.0', b: '1.0.0' }) } });
+  assert.equal(out.packages.length, 2);
   assert.equal(out.packages[0].name.length, 200);
   assert.equal(out.packages[0].workspace.length, 200);
-  assert.equal(out.packages[499].name, 'dep-498');
   assert.equal(out.lockfiles[0].length, 200);
 });
 

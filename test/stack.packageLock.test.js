@@ -72,6 +72,23 @@ test('walks up intermediate node_modules directories', () => {
   assert.deepEqual(parsePackageLock(lock, ''), [{ name: 'left', version: '2.0.0', workspace: 'apps/web/sub' }]);
 });
 
+test('npm aliases are skipped (installed entry has another name)', () => {
+  const lock = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': { dependencies: { next: 'npm:@acme/next-fork@99.0.0', react: '^19.0.0', util: '*' } },
+      'node_modules/next': { name: '@acme/next-fork', version: '99.0.0' },
+      'node_modules/react': { name: 'react', version: '19.2.0' },
+      'node_modules/util': { resolved: 'packages/util', link: true },
+      'packages/util': { name: '@acme/util', version: '1.0.0' },
+    },
+  });
+  assert.deepEqual(parsePackageLock(lock, ''), [
+    { name: 'react', version: '19.2.0', workspace: '.' },
+    { name: 'util', version: '1.0.0', workspace: '.' },
+  ]);
+});
+
 test('clips long names, versions and workspaces', () => {
   const long = 'x'.repeat(300);
   const lock = JSON.stringify({

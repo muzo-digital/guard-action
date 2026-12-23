@@ -8,7 +8,8 @@ const isInstalled = (key) => key.startsWith('node_modules/') || key.includes('/n
 
 /**
  * Direct dependencies per workspace from a package-lock.json (v2/v3), with the
- * version npm actually installed. Transitive packages are not reported.
+ * version npm actually installed. Transitive packages and npm aliases are not
+ * reported.
  * `lockfileDir` is the lockfile's directory relative to the repo root ('' for
  * the root). Throws 'unsupported_lockfile_version' for v1; JSON errors propagate.
  */
@@ -26,6 +27,8 @@ function parsePackageLock(text, lockfileDir) {
       let found = entry(prefix === '' ? `node_modules/${name}` : `${prefix}/node_modules/${name}`);
       if (!found) continue;
       if (found.link === true) found = typeof found.resolved === 'string' ? entry(found.resolved) : null;
+      // npm alias ("next": "npm:@acme/next-fork@99.0.0"): the version belongs to another package.
+      else if (typeof found.name === 'string' && found.name !== name) return null;
       return found && typeof found.version === 'string' ? found.version : null;
     }
     return null;
