@@ -37,6 +37,10 @@ The token comes from the setup link Muzo sends you. Store it as the repository s
 | `ingest-url` | Muzo Guard base URL | No | `https://portal.muzo.digital` |
 | `poll-analysis` | Wait for the security analysis and update the PR comment (`true`/`false`) | No | `true` |
 
+## Dependency list on merge
+
+When a pull request is merged into the default branch, the action reads `package-lock.json` (v2/v3) and `pnpm-lock.yaml` at the merge commit (root plus at most 5 nested ones) and sends a `stack` field: the lockfile paths and, per direct dependency, its name, installed version and workspace (at most 500). The `stack` field holds no lockfile contents and no transitive packages. If a lockfile cannot be read, `stack` only says `scanned: false` with a reason.
+
 ## Versioning
 
 - Use `@v1` to track the latest v1 release (recommended for most users)

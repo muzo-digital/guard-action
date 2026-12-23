@@ -5,6 +5,7 @@ const { collectCommitCommitterEmails } = require('./commitCommitters');
 const { postIngest, ingestEndpoint } = require('./ingest');
 const { upsertComment } = require('./comment');
 const { pollAnalysis } = require('./poll');
+const { collectStack } = require('./stack/collectStack');
 
 const DEFAULT_INGEST_URL = 'https://portal.muzo.digital';
 // Vercel weigert request bodies boven 4,5 MB nog vóór de route draait; dan gaat de merge verloren.
@@ -35,6 +36,8 @@ async function run({ github, context, core, env = process.env, fetchImpl = fetch
       delete file.content;
       file.patch = '';
     }
+    const stack = await collectStack({ github, context, log });
+    if (stack) payload.stack = stack;
     const bodyBytes = Buffer.byteLength(JSON.stringify(payload));
     if (bodyBytes > maxBodyBytes) {
       payload.mergeDiff = { error: 'body_too_large' };
