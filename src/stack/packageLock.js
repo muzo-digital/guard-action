@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { clip } = require('./limits');
+const { finalizePackages } = require('./packages');
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInstalled = (key) => key.startsWith('node_modules/') || key.includes('/node_modules/');
@@ -31,26 +31,18 @@ function parsePackageLock(text, lockfileDir) {
     return null;
   };
 
-  const seen = new Set();
   const out = [];
   for (const wsKey of Object.keys(packages)) {
     const ws = entry(wsKey);
     if (!ws || ws.link === true || (wsKey !== '' && isInstalled(wsKey))) continue;
-    const workspace = clip(path.posix.join(lockfileDir, wsKey));
+    const workspace = path.posix.join(lockfileDir, wsKey);
     const names = [ws.dependencies, ws.devDependencies].flatMap((deps) => (isObject(deps) ? Object.keys(deps) : []));
-    for (const rawName of names) {
-      const version = resolveVersion(wsKey, rawName);
-      if (version === null) continue;
-      const pkg = { name: clip(rawName), version: clip(version), workspace };
-      const id = JSON.stringify([pkg.name, pkg.version, pkg.workspace]);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      out.push(pkg);
+    for (const name of names) {
+      const version = resolveVersion(wsKey, name);
+      if (version !== null) out.push({ name, version, workspace });
     }
   }
-  // Code-unit order, so the result does not depend on the runner's locale.
-  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  return out.sort((a, b) => cmp(a.workspace, b.workspace) || cmp(a.name, b.name) || cmp(a.version, b.version));
+  return finalizePackages(out);
 }
 
 module.exports = { parsePackageLock };
