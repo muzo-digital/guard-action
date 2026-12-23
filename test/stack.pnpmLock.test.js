@@ -115,7 +115,7 @@ test('CRLF line endings', () => {
 
 test('clips long names, versions and workspaces', () => {
   const long = 'x'.repeat(300);
-  const lock = `lockfileVersion: '9.0'\nimporters:\n  ${long}:\n    dependencies:\n      ${long}:\n        specifier: '*'\n        version: ${long}\n`;
+  const lock = `lockfileVersion: '9.0'\nimporters:\n  ${long}:\n    dependencies:\n      ${long}:\n        specifier: '*'\n        version: 1${long}\n`;
   const [p] = parsePnpmLock(lock, '');
   assert.equal(p.name.length, 200);
   assert.equal(p.version.length, 200);
@@ -128,4 +128,15 @@ test('garbage input', () => {
 
 test('lockfileVersion without importers or dependencies gives nothing', () => {
   assert.deepEqual(parsePnpmLock("lockfileVersion: '9.0'\n", ''), []);
+});
+
+test('skips aliases and non-registry versions', () => {
+  const dep = (name, version) => `      ${name}:\n        specifier: '*'\n        version: ${version}\n`;
+  const lock = `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n` +
+    dep('string-width-cjs', 'string-width@4.2.3') +
+    dep('next-alias', '/next@14.0.0') +
+    dep('from-git', 'https://codeload.github.com/acme/x/tar.gz/abc123') +
+    dep('from-ssh', 'git+ssh://git@github.com/acme/y.git#abc123') +
+    dep('next', '14.0.3');
+  assert.deepEqual(parsePnpmLock(lock, ''), [{ name: 'next', version: '14.0.3', workspace: '.' }]);
 });

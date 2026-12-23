@@ -37,12 +37,13 @@ function unquote(value) {
 }
 
 // '15.5.28(react@19.2.0)' (v6/v9) and '13.5.6_react@18.2.0' (v5) -> bare
-// version; local links, files and workspace references give null.
+// version; local links, files and workspace references give null, and so does
+// anything that is not a version number (aliases, git or tarball URLs).
 function cleanVersion(raw) {
   const value = unquote(raw);
   if (SKIPPED_VERSION.test(value)) return null;
   const version = value.split(/[(_]/, 1)[0].trim();
-  return version === '' ? null : version;
+  return /^\d/.test(version) ? version : null;
 }
 
 /**
