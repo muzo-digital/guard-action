@@ -1,0 +1,64 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+overrides:
+  postcss@<8.5.18: ^8.5.18
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  apps/web:
+    dependencies:
+      '@acme/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@supabase/supabase-js':
+        specifier: ^2.58.0
+        version: 2.58.0
+      next:
+        specifier: ^15.5.28
+        version: 15.5.28(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
+      react:
+        specifier: ^19.2.0
+        version: 19.2.0
+    optionalDependencies:
+      fsevents:
+        specifier: ^2.3.3
+        version: 2.3.3
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.2
+        version: 19.2.2
+
+  packages/ui:
+    dependencies:
+      react:
+        specifier: ^19.2.0
+        version: 19.2.0
+
+packages:
+
+  next@15.5.28:
+    resolution: {integrity: sha512-AAAA}
+    engines: {node: ^18.18.0 || ^19.8.0 || >= 20.0.0}
+
+  react@19.2.0:
+    resolution: {integrity: sha512-BBBB}
+
+snapshots:
+
+  next@15.5.28(react-dom@19.2.0(react@19.2.0))(react@19.2.0):
+    dependencies:
+      '@next/env': 15.5.28
+      react: 19.2.0
+      styled-jsx: 5.1.6(react@19.2.0)
+
+  react@19.2.0: {}

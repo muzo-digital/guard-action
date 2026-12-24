@@ -200,3 +200,20 @@ test('omits commitCommitterEmails when the commit fetch fails', async () => {
   assert.equal('commitCommitterEmails' in sent, false);
   assert.equal('commitAuthorEmails' in sent, false);
 });
+
+test('closed + merged: sends the stack from the lockfile', async () => {
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { next: '^14' } }, 'node_modules/next': { version: '14.0.3' } } });
+  const fixture = { ...PR_FIXTURE, tree: [{ path: 'package-lock.json', type: 'blob', size: lock.length, sha: 'lock1' }], blobs: { lock1: lock } };
+  const fetchImpl = routedFetch({ ingest: { body: { commentMarkdown: '## Muzo Guard', status: 'merged' } }, analysis: {} });
+  await run({ github: makeFakeGithub(fixture), context: makeContext({ action: 'closed', merged: true, mergeCommitSha: 'm'.repeat(40) }), core: core(), env: env(), fetchImpl, ...quiet });
+  const sent = JSON.parse(fetchImpl.calls[0].init.body);
+  assert.deepEqual(sent.stack, { scanned: true, lockfiles: ['package-lock.json'], packages: [{ name: 'next', version: '14.0.3', workspace: '.' }] });
+});
+
+test('opened: no stack key and the tree is not read', async () => {
+  const github = makeFakeGithub(PR_FIXTURE);
+  const fetchImpl = routedFetch({ ingest: { body: { commentMarkdown: '## Muzo Guard', status: 'skipped' } }, analysis: {} });
+  await run({ github, context: makeContext(), core: core(), env: env(), fetchImpl, ...quiet });
+  assert.equal('stack' in JSON.parse(fetchImpl.calls[0].init.body), false);
+  assert.equal(github.calls.some(([n]) => n === 'git.getTree'), false);
+});

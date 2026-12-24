@@ -40,6 +40,19 @@ function makeFakeGithub(fixture) {
         if (!commit) throw new Error(`No commit ${p.commit_sha}`);
         return { data: commit };
       },
+      getTree: async (p) => {
+        record('git.getTree', p);
+        if (fixture.treeError) throw new Error(fixture.treeError);
+        return { data: { tree: fixture.tree ?? [], truncated: Boolean(fixture.truncated) } };
+      },
+      // fixture.blobs: sha -> file text
+      getBlob: async (p) => {
+        record('git.getBlob', p);
+        const text = fixture.blobs?.[p.file_sha];
+        if (text === undefined) throw new Error(`No blob ${p.file_sha}`);
+        const content = Buffer.from(text, 'utf8');
+        return { data: { content: content.toString('base64'), encoding: 'base64', size: content.length } };
+      },
     },
     issues: {
       listComments: async (p) => { record('issues.listComments', p); return { data: comments }; },
@@ -51,16 +64,17 @@ function makeFakeGithub(fixture) {
   return { rest, paginate: async (fn, params) => (await fn(params)).data, calls };
 }
 
-function makeContext({ action = 'opened', merged = false, mergeCommitSha = null } = {}) {
+function makeContext({ action = 'opened', merged = false, mergeCommitSha = null, baseRef = 'main', defaultBranch = 'main' } = {}) {
   return {
     repo: { owner: 'acme', repo: 'web' },
     payload: {
       action,
+      repository: { default_branch: defaultBranch },
       pull_request: {
         number: 42,
         title: 'feat: add widget',
         head: { sha: 'a'.repeat(40), ref: 'feat/widget' },
-        base: { ref: 'main' },
+        base: { ref: baseRef },
         merged,
         merge_commit_sha: mergeCommitSha,
         labels: [{ name: 'enhancement' }],
