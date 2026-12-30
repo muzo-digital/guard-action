@@ -40,3 +40,11 @@ test('caps the number of content fetches on very large PRs', async () => {
   assert.equal(github.calls.filter(([name]) => name === 'repos.getContent').length, MAX_CONTENT_FETCHES);
   assert.equal(payload.filesWithDiff.length, 150);
 });
+
+test('collectPayload: stops fetching file contents after the first one that keeps failing with 5xx', async () => {
+  const github = makeFakeGithub(PR_FIXTURE);
+  let contentCalls = 0;
+  github.rest.repos.getContent = async () => { contentCalls++; throw Object.assign(new Error('unavailable'), { status: 503 }); };
+  await collectPayload({ github, context: makeContext(), log: () => {}, sleep: async () => {} });
+  assert.equal(contentCalls, 4); // one file, 4 attempts, then stop
+});

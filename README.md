@@ -41,6 +41,10 @@ The token comes from the setup link Muzo sends you. Store it as the repository s
 
 When a pull request is merged into the default branch, the action reads `package-lock.json` (v2/v3) and `pnpm-lock.yaml` at the merge commit (root plus up to 5 nested ones) and sends a `stack` field: the lockfile paths and, per direct dependency, its name, installed version and workspace (up to 500). The `stack` field holds no lockfile contents and no transitive packages. A repository without any JavaScript project gets an empty list. If the list could be incomplete, `stack` only says `scanned: false` with a reason: a lockfile cannot be read, the project has only a `package.json` or a lockfile of another package manager (yarn, bun, `npm-shrinkwrap.json`), or there are more than 5 nested lockfiles or more than 500 packages.
 
+## Pending sweep
+
+From 1.6.0 every run also asks the portal which pull requests of this repository are still waiting for their merge event, checks their state on GitHub and reports closed or merged ones back, so a missed event is repaired on the next run. It uses the same ingest token and the `pull-requests` read access the workflow above already grants; no extra secret or permission is needed. The sweep is best effort: a failure there is a warning and never fails the job.
+
 ## Versioning
 
 - Use `@v1` to track the latest v1 release (recommended for most users)

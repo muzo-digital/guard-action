@@ -1,4 +1,5 @@
 'use strict';
+const { retryGithub } = require('./retry');
 
 const MAX_COMPARE_FILES = 300; // GitHub's compare geeft er nooit meer terug
 const MAX_MERGE_PATCH_BYTES = 2 * 1024 * 1024;
@@ -16,8 +17,8 @@ const MAX_LISTED_COMMITS = 250; // cap van github.paginate(listCommits); erboven
  *   fast-forward (merge_commit_sha === head sha) betekent dit géén match en
  *   moet de aanroeper dat als fout behandelen, niet als "squash" doorlaten.
  */
-async function resolveMergeBase({ github, owner, repo, mergeCommit, prCommitMessages }) {
-  const getCommit = async (sha) => (await github.rest.git.getCommit({ owner, repo, commit_sha: sha })).data;
+async function resolveMergeBase({ github, owner, repo, mergeCommit, prCommitMessages, retry = (call) => call() }) {
+  const getCommit = async (sha) => (await retry(() => github.rest.git.getCommit({ owner, repo, commit_sha: sha }))).data;
   if (mergeCommit.parents.length === 0) throw new Error('merge commit has no parents');
 
   let current = mergeCommit;
@@ -33,7 +34,8 @@ async function resolveMergeBase({ github, owner, repo, mergeCommit, prCommitMess
 }
 
 /** Faalt nooit: bij elk probleem { error } zodat de server op de bestaande prijs terugvalt. */
-async function collectMergeDiff({ github, context, commits, commitsOk }) {
+async function collectMergeDiff({ github, context, commits, commitsOk, sleep, log = console.log }) {
+  const retry = (call) => retryGithub(call, { warn: log, ...(sleep ? { sleep } : {}) });
   const { owner, repo } = context.repo;
   const mergeSha = context.payload.pull_request.merge_commit_sha;
   const headSha = context.payload.pull_request.head.sha;
@@ -41,7 +43,7 @@ async function collectMergeDiff({ github, context, commits, commitsOk }) {
 
   try {
     // Eén keer opgehaald en doorgegeven aan resolveMergeBase — niet twee keer dezelfde commit fetchen.
-    const mergeCommit = (await github.rest.git.getCommit({ owner, repo, commit_sha: mergeSha })).data;
+    const mergeCommit = (await retry(() => github.rest.git.getCommit({ owner, repo, commit_sha: mergeSha }))).data;
     const isFastForward = mergeSha === headSha;
 
     let base;
@@ -64,6 +66,7 @@ async function collectMergeDiff({ github, context, commits, commitsOk }) {
         owner,
         repo,
         mergeCommit,
+        retry,
         prCommitMessages: commits.map((c) => c.commit.message),
       });
       if (isFastForward && resolved.method === 'squash') return { error: 'fast_forward' };
@@ -71,7 +74,7 @@ async function collectMergeDiff({ github, context, commits, commitsOk }) {
       method = resolved.method;
     }
 
-    const { data } = await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${base}...${mergeSha}` });
+    const { data } = await retry(() => github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${base}...${mergeSha}` }));
     const raw = data.files || [];
     if (raw.length >= MAX_COMPARE_FILES) return { error: 'too_many_files' };
 

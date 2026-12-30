@@ -84,4 +84,23 @@ async function fetchWithRetry({
   throw new Error(`${label} failed after ${maxAttempts} attempts (last: ${lastProblem}).`);
 }
 
-module.exports = { fetchWithRetry, isRetryableStatus, parseRetryAfter, DEFAULT_DELAYS_MS, MAX_RETRY_AFTER_MS, DEFAULT_TIMEOUT_MS };
+/**
+ * Runs an Octokit call and retries on 5xx and 429 (error.status); other errors (4xx) pass straight
+ * through. Octokit raises network errors as status 500, so those are retried. A transient GitHub 503
+ * must not sink a merge event.
+ */
+async function retryGithub(call, { sleep = defaultSleep, delaysMs = DEFAULT_DELAYS_MS, random = Math.random, warn = console.log, label = 'GitHub API' } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const status = error && error.status;
+      if (!isRetryableStatus(status) || attempt > delaysMs.length) throw error;
+      const waitMs = delayFor({ attempt, res: error.response, delaysMs, random, maxRetryAfterMs: MAX_RETRY_AFTER_MS });
+      warn(`${label}: attempt ${attempt}/${delaysMs.length + 1} failed (HTTP ${status}); retrying in ${(waitMs / 1000).toFixed(1)}s.`);
+      await sleep(waitMs);
+    }
+  }
+}
+
+module.exports = { fetchWithRetry, retryGithub, isRetryableStatus, parseRetryAfter, DEFAULT_DELAYS_MS, MAX_RETRY_AFTER_MS, DEFAULT_TIMEOUT_MS };
