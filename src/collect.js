@@ -7,22 +7,22 @@ const SKIP_CONTENT_PATTERNS = [
   /node_modules\//,
   /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb)$/,
 ];
+const { retryGithub } = require('./retry');
+
 const MAX_FILE_SIZE = 100000; // 100KB per bestand
 const MAX_TOTAL_CONTENT = 500000; // 500KB totaal
 const MAX_CONTENT_FETCHES = 100; // begrenst getContent-calls; bestanden >100KB tellen niet mee in het totaal
 
-async function collectPayload({ github, context, log = console.log }) {
+async function collectPayload({ github, context, log = console.log, sleep }) {
+  const retry = (call) => retryGithub(call, { warn: log, ...(sleep ? { sleep } : {}) });
   const { owner, repo } = context.repo;
   const pull = context.payload.pull_request;
 
-  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pull.number });
+  const { data: pr } = await retry(() => github.rest.pulls.get({ owner, repo, pull_number: pull.number }));
 
-  const files = await github.paginate(github.rest.pulls.listFiles, {
-    owner,
-    repo,
-    pull_number: pull.number,
-    per_page: 100,
-  });
+  const files = await retry(() =>
+    github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pull.number, per_page: 100 })
+  );
 
   const filesWithDiff = files.map((f) => ({
     filename: f.filename,
@@ -42,7 +42,7 @@ async function collectPayload({ github, context, log = console.log }) {
     if (contentFetches >= MAX_CONTENT_FETCHES) break;
     contentFetches++;
     try {
-      const { data: fileData } = await github.rest.repos.getContent({ owner, repo, path: file.filename, ref: headSha });
+      const { data: fileData } = await retry(() => github.rest.repos.getContent({ owner, repo, path: file.filename, ref: headSha }));
       if (Array.isArray(fileData) || !fileData.content) continue;
       if (fileData.size > MAX_FILE_SIZE) continue;
       const decoded = Buffer.from(fileData.content, 'base64').toString('utf-8');
@@ -60,12 +60,9 @@ async function collectPayload({ github, context, log = console.log }) {
   let commitsOk = true;
   let commitMessages = [];
   try {
-    commits = await github.paginate(github.rest.pulls.listCommits, {
-      owner,
-      repo,
-      pull_number: pull.number,
-      per_page: 100,
-    });
+    commits = await retry(() =>
+      github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: pull.number, per_page: 100 })
+    );
     commitMessages = commits.map((c) => c.commit.message).slice(0, 50);
   } catch (err) {
     commitsOk = false;

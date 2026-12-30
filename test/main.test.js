@@ -153,6 +153,7 @@ test('ingest 5xx on a merge is retried and the comment is still posted', async (
   const github = makeFakeGithub(PR_FIXTURE);
   let n = 0;
   const fetchImpl = async (url) => {
+    if (url.includes('/pending')) return { status: 404, ok: false, text: async () => '{}' }; // the sweep, not under test here
     if (n++ === 0) return { status: 500, ok: false, text: async () => '{"error":"Failed to record close event"}' };
     return { status: 200, ok: true, text: async () => JSON.stringify({ commentMarkdown: '## Muzo Guard', status: 'merged' }) };
   };
