@@ -5,6 +5,7 @@ const { collectCommitCommitterEmails } = require('./commitCommitters');
 const { postIngest, ingestEndpoint } = require('./ingest');
 const { upsertComment } = require('./comment');
 const { pollAnalysis } = require('./poll');
+const { sweepPending } = require('./sweep');
 const { collectStack } = require('./stack/collectStack');
 
 const DEFAULT_INGEST_URL = 'https://portal.muzo.digital';
@@ -22,13 +23,13 @@ async function run({ github, context, core, env = process.env, fetchImpl = fetch
   core.setSecret(token);
   const ingestUrl = env.QG_INGEST_URL || DEFAULT_INGEST_URL;
 
-  const { payload, commits, commitsOk } = await collectPayload({ github, context, log });
+  const { payload, commits, commitsOk } = await collectPayload({ github, context, log, ...(sleep ? { sleep } : {}) });
 
   const commitCommitterEmails = collectCommitCommitterEmails(commits, commitsOk);
   if (commitCommitterEmails) payload.commitCommitterEmails = commitCommitterEmails;
 
   if (context.payload.action === 'closed' && payload.merged) {
-    payload.mergeDiff = await collectMergeDiff({ github, context, commits, commitsOk });
+    payload.mergeDiff = await collectMergeDiff({ github, context, commits, commitsOk, log, ...(sleep ? { sleep } : {}) });
     // Het closed-pad van de server leest geen files; de inhoud eruit houdt de
     // body ruim onder de limiet nu de merge-diff erbij komt.
     // Ook de patches: het closed-pad leest ze niet, additions/deletions blijven staan.
@@ -56,6 +57,13 @@ async function run({ github, context, core, env = process.env, fetchImpl = fetch
     throw new Error('Missing commentMarkdown in API response');
   }
   await upsertComment({ github, context, body: initial.commentMarkdown });
+
+  // Best effort: de sweep mag het hoofdresultaat nooit veranderen of de job laten falen.
+  try {
+    await sweepPending({ github, context, ingestUrl, token, fetchImpl, ...(sleep ? { sleep } : {}), log, warn });
+  } catch (error) {
+    warn(`Pending sweep failed: ${error.message}`);
+  }
 
   const shouldPoll =
     env.QG_POLL !== 'false' &&
