@@ -85,8 +85,9 @@ async function fetchWithRetry({
 }
 
 /**
- * Voert een Octokit-aanroep uit en herhaalt bij 5xx en 429 (error.status); overige fouten (4xx, netwerk
- * zonder status) gaan direct door. Een tijdelijke GitHub-503 mag een merge-event niet meer laten sneuvelen.
+ * Runs an Octokit call and retries on 5xx and 429 (error.status); other errors (4xx) pass straight
+ * through. Octokit raises network errors as status 500, so those are retried. A transient GitHub 503
+ * must not sink a merge event.
  */
 async function retryGithub(call, { sleep = defaultSleep, delaysMs = DEFAULT_DELAYS_MS, random = Math.random, warn = console.log, label = 'GitHub API' } = {}) {
   for (let attempt = 1; ; attempt++) {

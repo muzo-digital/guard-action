@@ -34,9 +34,9 @@ async function run({ github, context, core, env = process.env, fetchImpl = fetch
 
     if (context.payload.action === 'closed' && payload.merged) {
       payload.mergeDiff = await collectMergeDiff({ github, context, commits, commitsOk, log, ...(sleep ? { sleep } : {}) });
-      // Het closed-pad van de server leest geen files; de inhoud eruit houdt de
-      // body ruim onder de limiet nu de merge-diff erbij komt.
-      // Ook de patches: het closed-pad leest ze niet, additions/deletions blijven staan.
+      // The server's closed path reads no files; dropping the content keeps the
+      // body well under the limit now that the merge diff is added.
+      // The patches too: the closed path does not read them; additions/deletions stay.
       for (const file of payload.filesWithDiff) {
         delete file.content;
         file.patch = '';

@@ -3,14 +3,14 @@ const { VERSION } = require('./version');
 const { fetchWithRetry, retryGithub, isRetryableStatus } = require('./retry');
 const { ingestEndpoint } = require('./ingest');
 
-const MAX_SWEEP = 50; // gelijk aan de limiet van de portal
-const BUDGET_MS = 60000; // best effort: de sweep mag de job van een klant niet merkbaar verlengen
+const MAX_SWEEP = 50; // matches the portal's limit
+const BUDGET_MS = 60000; // best effort: the sweep must not noticeably lengthen a customer's job
 const PORTAL_RETRY = { timeoutMs: 15000, delaysMs: [2000, 5000] };
 const GITHUB_RETRY = { delaysMs: [2000] };
 
 /**
- * Vraagt de portal welke PR's van deze repo nog pending staan, leest hun status op GitHub en meldt
- * de afgesloten terug, zodat gemiste merge-events alsnog verwerkt worden. Eigen repo, eigen tokens.
+ * Asks the portal which PRs of this repo are still pending, reads their state on GitHub and
+ * reports the closed ones back, so missed merge events still get processed. Own repo, own tokens.
  */
 async function sweepPending({ github, context, ingestUrl, token, fetchImpl = fetch, sleep, log = console.log, warn = log, budgetMs = BUDGET_MS, now = Date.now }) {
   const deadline = now() + budgetMs;
