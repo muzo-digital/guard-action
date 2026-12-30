@@ -23,46 +23,59 @@ async function run({ github, context, core, env = process.env, fetchImpl = fetch
   core.setSecret(token);
   const ingestUrl = env.QG_INGEST_URL || DEFAULT_INGEST_URL;
 
-  const { payload, commits, commitsOk } = await collectPayload({ github, context, log, ...(sleep ? { sleep } : {}) });
-
-  const commitCommitterEmails = collectCommitCommitterEmails(commits, commitsOk);
-  if (commitCommitterEmails) payload.commitCommitterEmails = commitCommitterEmails;
-
-  if (context.payload.action === 'closed' && payload.merged) {
-    payload.mergeDiff = await collectMergeDiff({ github, context, commits, commitsOk, log, ...(sleep ? { sleep } : {}) });
-    // Het closed-pad van de server leest geen files; de inhoud eruit houdt de
-    // body ruim onder de limiet nu de merge-diff erbij komt.
-    // Ook de patches: het closed-pad leest ze niet, additions/deletions blijven staan.
-    for (const file of payload.filesWithDiff) {
-      delete file.content;
-      file.patch = '';
-    }
-    const stack = await collectStack({ github, context, log });
-    if (stack) payload.stack = stack;
-    const bodyBytes = Buffer.byteLength(JSON.stringify(payload));
-    if (bodyBytes > maxBodyBytes) {
-      payload.mergeDiff = { error: 'body_too_large' };
-      log(`Merge diff dropped: body of ${bodyBytes} bytes exceeds ${maxBodyBytes} (body_too_large)`);
-    }
-    if (payload.mergeDiff.error) log(`Merge diff unavailable: ${payload.mergeDiff.error}`);
-  }
-
-  log(`Calling: ${ingestEndpoint(ingestUrl, '/api/ingest/pr')}`);
   const warn = (message) => (typeof core.warning === 'function' ? core.warning(message) : log(message));
-  const response = await postIngest({ ingestUrl, token, payload, fetchImpl, ...(sleep ? { sleep } : {}), log, warn });
-  log(`Raw response: HTTP ${response.status} ${response.raw}`);
-
-  const initial = response.body;
-  if (!initial || !initial.commentMarkdown) {
-    throw new Error('Missing commentMarkdown in API response');
-  }
-  await upsertComment({ github, context, body: initial.commentMarkdown });
-
-  // Best effort: de sweep mag het hoofdresultaat nooit veranderen of de job laten falen.
+  let sweepAllowed = true;
+  let initial;
   try {
-    await sweepPending({ github, context, ingestUrl, token, fetchImpl, ...(sleep ? { sleep } : {}), log, warn });
-  } catch (error) {
-    warn(`Pending sweep failed: ${error.message}`);
+    const { payload, commits, commitsOk } = await collectPayload({ github, context, log, ...(sleep ? { sleep } : {}) });
+
+    const commitCommitterEmails = collectCommitCommitterEmails(commits, commitsOk);
+    if (commitCommitterEmails) payload.commitCommitterEmails = commitCommitterEmails;
+
+    if (context.payload.action === 'closed' && payload.merged) {
+      payload.mergeDiff = await collectMergeDiff({ github, context, commits, commitsOk, log, ...(sleep ? { sleep } : {}) });
+      // Het closed-pad van de server leest geen files; de inhoud eruit houdt de
+      // body ruim onder de limiet nu de merge-diff erbij komt.
+      // Ook de patches: het closed-pad leest ze niet, additions/deletions blijven staan.
+      for (const file of payload.filesWithDiff) {
+        delete file.content;
+        file.patch = '';
+      }
+      const stack = await collectStack({ github, context, log });
+      if (stack) payload.stack = stack;
+      const bodyBytes = Buffer.byteLength(JSON.stringify(payload));
+      if (bodyBytes > maxBodyBytes) {
+        payload.mergeDiff = { error: 'body_too_large' };
+        log(`Merge diff dropped: body of ${bodyBytes} bytes exceeds ${maxBodyBytes} (body_too_large)`);
+      }
+      if (payload.mergeDiff.error) log(`Merge diff unavailable: ${payload.mergeDiff.error}`);
+    }
+
+    log(`Calling: ${ingestEndpoint(ingestUrl, '/api/ingest/pr')}`);
+    let response;
+    try {
+      response = await postIngest({ ingestUrl, token, payload, fetchImpl, ...(sleep ? { sleep } : {}), log, warn });
+    } catch (error) {
+      sweepAllowed = false; // portal down after all retries: a sweep would only repeat the failures
+      throw error;
+    }
+    log(`Raw response: HTTP ${response.status} ${response.raw}`);
+
+    initial = response.body;
+    if (!initial || !initial.commentMarkdown) {
+      throw new Error('Missing commentMarkdown in API response');
+    }
+    await upsertComment({ github, context, body: initial.commentMarkdown });
+
+  } finally {
+    // Best effort, also after a failed main path (the original error still propagates): the sweep must never fail the job.
+    if (sweepAllowed) {
+      try {
+        await sweepPending({ github, context, ingestUrl, token, fetchImpl, ...(sleep ? { sleep } : {}), log, warn });
+      } catch (error) {
+        warn(`Pending sweep failed: ${error.message}`);
+      }
+    }
   }
 
   const shouldPoll =

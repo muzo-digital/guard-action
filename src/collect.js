@@ -7,7 +7,7 @@ const SKIP_CONTENT_PATTERNS = [
   /node_modules\//,
   /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb)$/,
 ];
-const { retryGithub } = require('./retry');
+const { retryGithub, isRetryableStatus } = require('./retry');
 
 const MAX_FILE_SIZE = 100000; // 100KB per bestand
 const MAX_TOTAL_CONTENT = 500000; // 500KB totaal
@@ -53,6 +53,7 @@ async function collectPayload({ github, context, log = console.log, sleep }) {
       }
     } catch (err) {
       log(`Could not fetch content for ${file.filename}: ${err.message}`);
+      if (isRetryableStatus(err.status)) break; // content is optional; GitHub is down, stop asking
     }
   }
 

@@ -81,3 +81,49 @@ test('retryGithub: retries a 503 then succeeds, does not retry a 404', async () 
   await assert.rejects(retryGithub(missing, { sleep: async () => {}, warn: () => {} }), /Not Found/);
   assert.equal(m, 1);
 });
+
+test('sweep: stops reading PRs once the time budget is spent', async () => {
+  let t = 0;
+  const gh = { rest: { pulls: { get: async ({ pull_number }) => { t += 40000; return { data: prs[pull_number] }; } } } };
+  const fetchImpl = portal({ getRes: list(2, 3, 1) });
+  await sweepPending({ ...base, github: gh, fetchImpl, now: () => t });
+  assert.deepEqual(JSON.parse(fetchImpl.calls[1].init.body).states.map((s) => s.number), [2, 3]);
+});
+
+test('sweep: stops the GitHub loop after the first PR that still fails with 5xx', async () => {
+  let gets = 0;
+  const gh = { rest: { pulls: { get: async () => { gets++; throw Object.assign(new Error('unavailable'), { status: 503 }); } } } };
+  const fetchImpl = portal({ getRes: list(2, 3, 1) });
+  await sweepPending({ ...base, github: gh, fetchImpl });
+  assert.equal(gets, 2); // one retry, then stop
+  assert.equal(fetchImpl.calls.length, 1);
+});
+
+function runWith({ fetchImpl, github = makeFakeGithub(PR_FIXTURE) }) {
+  const warnings = [];
+  const promise = run({
+    github, context: makeContext(), core: { setSecret() {}, warning: (m) => warnings.push(m) },
+    env: { QG_TOKEN: 'tok', QG_INGEST_URL: 'https://x.nl' }, fetchImpl, sleep: async () => {}, log: () => {},
+  });
+  return { promise, warnings };
+}
+
+test('run: a failed main path still sweeps and rethrows the original error', async () => {
+  const urls = [];
+  const fetchImpl = async (url, init) => {
+    urls.push(url);
+    if (url.endsWith('/api/ingest/pr')) return { status: 400, ok: false, text: async () => JSON.stringify({ error: 'bad' }) };
+    return json(200, { pending: [] });
+  };
+  const { promise } = runWith({ fetchImpl });
+  await assert.rejects(promise, /Missing commentMarkdown/);
+  assert.ok(urls.some((u) => u.includes('/api/ingest/pending')));
+});
+
+test('run: no sweep when the ingest itself failed after all retries', async () => {
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(url); return { status: 503, ok: false, text: async () => 'down' }; };
+  const { promise } = runWith({ fetchImpl });
+  await assert.rejects(promise, /not recorded/);
+  assert.ok(!urls.some((u) => u.includes('/api/ingest/pending')));
+});
