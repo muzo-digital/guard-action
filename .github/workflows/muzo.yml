@@ -11,6 +11,6 @@ jobs:
       pull-requests: write
       contents: read
     steps:
-      - uses: muzo-digital/guard-action@1ab21ee6f523250ae6102966e56945a7bde595bb # v1.4.0
+      - uses: muzo-digital/guard-action@v1
         with:
           token: ${{ secrets.QG_INGEST_TOKEN }}
